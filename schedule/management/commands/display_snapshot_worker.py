@@ -5,6 +5,7 @@ import time
 
 from django.core.management.base import BaseCommand
 
+from core.worker_runtime import refresh_database_connections
 from schedule.snapshot_materializer import (
     acquire_snapshot_job_lock,
     complete_snapshot_job,
@@ -92,6 +93,7 @@ class Command(BaseCommand):
             lock_token = ""
             lock_acquired = False
             try:
+                refresh_database_connections()
                 school_id = int(job.get("school_id") or 0)
                 rev = int(job.get("rev") or 0)
                 day_key = str(job.get("day_key") or "")

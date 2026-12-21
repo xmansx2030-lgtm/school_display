@@ -584,6 +584,10 @@ DATABASES = {
         env="DATABASE_URL",
         default=f"sqlite:///{BASE_DIR / 'db.sqlite3'}",
         conn_max_age=env_int("CONN_MAX_AGE", "600"),
+        # Reused connections are probed before use, so a dropped one is replaced
+        # instead of failing. Web sets CONN_MAX_AGE=0 and never pays for this;
+        # the workers rely on it through core.worker_runtime.
+        conn_health_checks=True,
     )
 }
 

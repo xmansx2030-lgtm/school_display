@@ -7,6 +7,7 @@ from django.conf import settings
 from django.core.management.base import BaseCommand
 from django.utils import timezone
 
+from core.worker_runtime import refresh_database_connections
 from telegram_alerts.services import (
     alerts_enabled,
     configuration_errors,
@@ -58,6 +59,7 @@ class Command(BaseCommand):
             if alerts_enabled() and errors:
                 state = "misconfigured"
             try:
+                refresh_database_connections()
                 if alerts_enabled():
                     today = timezone.localdate()
                     if last_expiry_scan_date != today:

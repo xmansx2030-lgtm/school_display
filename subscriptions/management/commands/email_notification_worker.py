@@ -7,6 +7,7 @@ from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 from django.utils import timezone
 
+from core.worker_runtime import refresh_database_connections
 from subscriptions.email_notifications import (
     email_notifications_enabled,
     enqueue_expiry_email_reminders,
@@ -32,11 +33,13 @@ class Command(BaseCommand):
 
     def handle(self, *args, **options):
         if options["healthcheck"]:
-            if not email_notifications_enabled():
-                self.stdout.write(self.style.SUCCESS("Transactional email is disabled."))
-                return
+            # Checked even with email off: this worker still settles invoices
+            # and expires subscriptions then.
             if not worker_is_alive():
-                raise CommandError("Email notification worker is not alive.")
+                raise CommandError("Email notification worker is not alive or its last cycle failed.")
+            if not email_notifications_enabled():
+                self.stdout.write(self.style.SUCCESS("Worker is alive; transactional email is disabled."))
+                return
             self.stdout.write(self.style.SUCCESS("Email notification worker is alive."))
             return
 
@@ -52,10 +55,15 @@ class Command(BaseCommand):
         last_subscription_expiry_date = None
         last_delivery_review = -3600
 
+        state = "starting"
+
         while True:
-            state = "running" if email_notifications_enabled() else "disabled"
+            # Still the previous cycle's outcome, so a repeated failure stays
+            # visible while the next attempt is running.
             touch_worker_heartbeat(state=state)
+            state = "running" if email_notifications_enabled() else "disabled"
             try:
+                refresh_database_connections()
                 if getattr(settings, "MAIL_DELIVERY_RECONCILE_ENABLED", False) and settings.RESEND_API_KEY and time.monotonic() - last_delivery_review > 3600:
                     from mailcenter.reconciliation import reconcile_delivery
                     summary = reconcile_delivery(limit=10, apply=True)
@@ -103,6 +111,7 @@ class Command(BaseCommand):
                             f"retried={result.retried} failed={result.failed}"
                         )
             except Exception:
+                state = "error"
                 logger.exception("email_notification_worker_cycle_failed")
 
             touch_worker_heartbeat(state=state)
