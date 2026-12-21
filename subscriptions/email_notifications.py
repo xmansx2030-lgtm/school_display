@@ -483,16 +483,19 @@ def process_pending_email_notifications(*, limit: int | None = None) -> Delivery
 
 
 def touch_worker_heartbeat(*, state: str = "running") -> None:
-    cache.set(
-        WORKER_HEARTBEAT_KEY,
-        {"timestamp": timezone.now().timestamp(), "state": state},
-        timeout=WORKER_HEARTBEAT_TTL_SECONDS,
-    )
+    try:
+        cache.set(
+            WORKER_HEARTBEAT_KEY,
+            {"timestamp": timezone.now().timestamp(), "state": state},
+            timeout=WORKER_HEARTBEAT_TTL_SECONDS,
+        )
+    except Exception:
+        logger.exception("email_notification_heartbeat_write_failed")
 
 
 def worker_is_alive() -> bool:
     heartbeat = cache.get(WORKER_HEARTBEAT_KEY)
-    if not isinstance(heartbeat, dict):
+    if not isinstance(heartbeat, dict) or heartbeat.get("state") == "error":
         return False
     try:
         age = timezone.now().timestamp() - float(heartbeat["timestamp"])

@@ -68,6 +68,16 @@ and use the selected failed-alert retry action after correcting the cause;
 successful alerts are never requeued by that action. Intentionally disabled
 Telegram alerts are reported explicitly as disabled.
 
+Workers replace a dropped database connection at the start of each cycle
+(`core/worker_runtime.py`), so a PostgreSQL restart or a full disk needs no
+manual restart afterwards. Any new long-running command must call
+`refresh_database_connections()` in its loop. Health follows the outcome of the
+last cycle, not just the heartbeat: the screen monitor, Telegram, email, Moyasar,
+Tamara and wake-scheduler checks fail while their cycles fail. The snapshot
+worker's check still proves liveness only; look for `snapshot_worker
+process_failed` in its logs. Docker marks an unhealthy container but does not
+restart it.
+
 The service keeps serving during steps 1-4. Only step 6 recreates containers.
 
 ## Build every service, not just `web`

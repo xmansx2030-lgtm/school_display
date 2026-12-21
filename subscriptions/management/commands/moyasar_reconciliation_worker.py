@@ -6,6 +6,7 @@ import time
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 
+from core.worker_runtime import refresh_database_connections
 from subscriptions.moyasar_processing import (
     reconcile_pending_checkouts,
     touch_worker_heartbeat,
@@ -30,7 +31,7 @@ class Command(BaseCommand):
                 self.stdout.write(self.style.SUCCESS("Moyasar is disabled."))
                 return
             if not worker_is_alive():
-                raise CommandError("Moyasar reconciliation worker is not alive.")
+                raise CommandError("Moyasar reconciliation worker is not alive or its last cycle failed.")
             self.stdout.write(self.style.SUCCESS("Moyasar reconciliation worker is alive."))
             return
 
@@ -43,9 +44,15 @@ class Command(BaseCommand):
             ),
         )
 
+        state = "starting"
+
         while True:
-            touch_worker_heartbeat()
+            # Still the previous cycle's outcome, so a repeated failure stays
+            # visible while the next attempt is running.
+            touch_worker_heartbeat(state=state)
+            state = "running"
             try:
+                refresh_database_connections()
                 result = reconcile_pending_checkouts()
                 if result.touched:
                     self.stdout.write(
@@ -55,8 +62,9 @@ class Command(BaseCommand):
                         f"failed={result.failed}"
                     )
             except Exception:
+                state = "error"
                 logger.exception("moyasar_reconciliation_worker_cycle_failed")
-            touch_worker_heartbeat()
+            touch_worker_heartbeat(state=state)
             if once:
                 return
             time.sleep(interval)

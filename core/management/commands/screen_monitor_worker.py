@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import time
 
 from django.core.cache import cache
@@ -11,7 +12,9 @@ from core.screen_monitoring import (
     scan_screens,
     send_weekly_uptime_reports,
 )
+from core.worker_runtime import refresh_database_connections
 
+logger = logging.getLogger(__name__)
 
 HEARTBEAT_KEY = "screen-monitor:heartbeat"
 PRUNE_LOCK_KEY = "screen-monitor:prune:{day}"
@@ -58,15 +61,28 @@ class Command(BaseCommand):
             return
         interval = max(30, int(options["interval"]))
         while True:
-            cache.set(HEARTBEAT_KEY, timezone.now().isoformat(), timeout=interval * 3)
-            result = scan_screens()
-            local_now = timezone.localtime()
-            if local_now.weekday() == 0 and local_now.hour >= 7:
-                send_weekly_uptime_reports(now=local_now)
-            pruned = _maybe_prune(local_now)
-            if pruned:
-                self.stdout.write(f"pruned {pruned}")
-            self.stdout.write(str(result))
+            try:
+                self._run_cycle(interval)
+            except Exception:
+                if options["once"]:
+                    raise
+                # A database or Redis outage must not end the process: the next
+                # cycle reconnects, while a crash depends on Docker restarting it.
+                logger.exception("screen_monitor_worker_cycle_failed")
             if options["once"]:
                 return
             time.sleep(interval)
+
+    def _run_cycle(self, interval: int) -> None:
+        refresh_database_connections()
+        result = scan_screens()
+        # Only a completed scan counts as a sign of life. Written before the
+        # scan, it kept the worker "healthy" while every scan was failing.
+        cache.set(HEARTBEAT_KEY, timezone.now().isoformat(), timeout=interval * 3)
+        local_now = timezone.localtime()
+        if local_now.weekday() == 0 and local_now.hour >= 7:
+            send_weekly_uptime_reports(now=local_now)
+        pruned = _maybe_prune(local_now)
+        if pruned:
+            self.stdout.write(f"pruned {pruned}")
+        self.stdout.write(str(result))

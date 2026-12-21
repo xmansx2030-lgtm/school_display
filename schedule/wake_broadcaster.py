@@ -191,11 +191,11 @@ def cached_active_start_for_today(school_settings) -> Optional[datetime]:
     return active_start
 
 
-def touch_wake_scheduler_heartbeat(*, worker_id: str) -> None:
+def touch_wake_scheduler_heartbeat(*, worker_id: str, state: str = "running") -> None:
     try:
         cache.set(
             WAKE_SCHEDULER_HEARTBEAT_KEY,
-            {"ts": time.time(), "worker_id": str(worker_id or "wake-scheduler")},
+            {"ts": time.time(), "worker_id": str(worker_id or "wake-scheduler"), "state": str(state)},
             timeout=WAKE_SCHEDULER_HEARTBEAT_TTL_SECONDS,
         )
     except Exception:
@@ -208,7 +208,7 @@ def wake_scheduler_status() -> dict[str, object]:
     except Exception:
         payload = None
     if not isinstance(payload, dict):
-        return {"alive": False, "age_sec": None, "worker_id": None}
+        return {"alive": False, "age_sec": None, "worker_id": None, "state": None}
     try:
         age_sec = max(0.0, time.time() - float(payload.get("ts") or 0.0))
     except (TypeError, ValueError):
@@ -217,6 +217,7 @@ def wake_scheduler_status() -> dict[str, object]:
         "alive": bool(age_sec is not None and age_sec <= WAKE_SCHEDULER_HEARTBEAT_TTL_SECONDS),
         "age_sec": round(age_sec, 3) if age_sec is not None else None,
         "worker_id": str(payload.get("worker_id") or "") or None,
+        "state": str(payload.get("state") or "") or None,
     }
 
 

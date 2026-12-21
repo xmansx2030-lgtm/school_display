@@ -12,6 +12,7 @@ import time
 
 from django.core.management.base import BaseCommand
 
+from core.worker_runtime import refresh_database_connections
 from schedule.models import SchoolSettings
 from schedule.wake_broadcaster import maybe_fire_pre_active_wake, touch_wake_scheduler_heartbeat
 
@@ -50,11 +51,14 @@ class Command(BaseCommand):
         )
         worker_id = f"wake-scheduler:{int(time.time())}"
 
+        state = "starting"
+
         while True:
             scanned = 0
             fired = 0
             try:
-                touch_wake_scheduler_heartbeat(worker_id=worker_id)
+                touch_wake_scheduler_heartbeat(worker_id=worker_id, state=state)
+                refresh_database_connections()
                 qs = (
                     SchoolSettings.objects.filter(school__screens__is_active=True)
                     .exclude(school__screens__bound_device_id__isnull=True)
@@ -71,7 +75,7 @@ class Command(BaseCommand):
                 for s in qs.iterator():
                     scanned += 1
                     if scanned % 100 == 0:
-                        touch_wake_scheduler_heartbeat(worker_id=worker_id)
+                        touch_wake_scheduler_heartbeat(worker_id=worker_id, state=state)
                     try:
                         slot = maybe_fire_pre_active_wake(
                             s,
@@ -88,10 +92,12 @@ class Command(BaseCommand):
                             "wake_scheduler_school_error school_id=%s: %s",
                             getattr(s, "school_id", "?"), exc,
                         )
+                state = "running"
             except Exception as exc:
+                state = "error"
                 logger.exception("wake_scheduler_scan_error: %s", exc)
 
-            touch_wake_scheduler_heartbeat(worker_id=worker_id)
+            touch_wake_scheduler_heartbeat(worker_id=worker_id, state=state)
 
             if scanned == 0 or fired:
                 self.stdout.write(

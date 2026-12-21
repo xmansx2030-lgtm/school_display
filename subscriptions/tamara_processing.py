@@ -341,17 +341,20 @@ def reconcile_pending_checkouts(*, limit: int | None = None) -> ReconciliationRe
     )
 
 
-def touch_worker_heartbeat() -> None:
-    cache.set(
-        WORKER_HEARTBEAT_KEY,
-        {"timestamp": timezone.now().timestamp()},
-        timeout=WORKER_HEARTBEAT_TTL_SECONDS,
-    )
+def touch_worker_heartbeat(*, state: str = "running") -> None:
+    try:
+        cache.set(
+            WORKER_HEARTBEAT_KEY,
+            {"timestamp": timezone.now().timestamp(), "state": state},
+            timeout=WORKER_HEARTBEAT_TTL_SECONDS,
+        )
+    except Exception:
+        logger.exception("tamara_reconciliation_heartbeat_write_failed")
 
 
 def worker_is_alive() -> bool:
     heartbeat = cache.get(WORKER_HEARTBEAT_KEY)
-    if not isinstance(heartbeat, dict):
+    if not isinstance(heartbeat, dict) or heartbeat.get("state") == "error":
         return False
     try:
         age = timezone.now().timestamp() - float(heartbeat["timestamp"])

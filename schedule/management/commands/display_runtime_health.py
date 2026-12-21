@@ -27,6 +27,8 @@ class Command(BaseCommand):
         if not bool(status.get("alive")):
             age = status.get("age_sec")
             raise CommandError(f"{component} is not alive (age_sec={age})")
+        if status.get("state") == "error":
+            raise CommandError(f"{component} is running but its last cycle failed")
 
         self.stdout.write(
             self.style.SUCCESS(
